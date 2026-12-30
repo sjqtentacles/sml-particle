@@ -39,7 +39,10 @@ sig
 
   (* Update step with measurement z (m x 1):
        y = z - H x ;  S = H P H^T + R ;  K = P H^T S^-1 ;
-       x <- x + K y ;  P <- (I - K H) P. *)
+       x <- x + K y ;  P <- (I - K H) P (I - K H)^T + K R K^T
+     (the Joseph form of (I - K H) P, which keeps P symmetric and does not
+     cancel for a diffuse prior). S must be symmetric positive definite, in any
+     units; raises Matrix.Singular if it is not. *)
   val update : model -> Matrix.t -> state -> state
 
   (* One predict + update with control u and measurement z. *)

@@ -64,4 +64,59 @@ fun run () = let
   val () = check "small N produces a finite estimate" (Real.isFinite eSmall)
   val () = checkRealTol 0.5 "big N near truth" (2.0, eBig)
 
+  (* ---- bad parameters and observations are rejected ---- *)
+  val () = section "parameter validation"
+  val nan = 0.0 / 0.0
+  val inf = Real.posInf
+  fun ps (n, q, r, initVar) = { n = n, q = q, r = r, initVar = initVar }
+  fun rejects name p =
+    check name ((ignore (P.runSIRWith p [1.0, 1.0] 0.0 0w1); false)
+                handle P.InvalidParams _ => true | _ => false)
+  val () = rejects "n = 0" (ps (0, 0.01, 0.1, 1.0))
+  val () = rejects "n < 0" (ps (~1, 0.01, 0.1, 1.0))
+  val () = rejects "q < 0" (ps (20, ~0.01, 0.1, 1.0))
+  val () = rejects "q NaN" (ps (20, nan, 0.1, 1.0))
+  val () = rejects "r = 0" (ps (20, 0.01, 0.0, 1.0))
+  val () = rejects "r < 0" (ps (20, 0.01, ~0.1, 1.0))
+  val () = rejects "r infinite" (ps (20, 0.01, inf, 1.0))
+  val () = rejects "initVar < 0" (ps (20, 0.01, 0.1, ~1.0))
+  val () = rejects "initVar infinite" (ps (20, 0.01, 0.1, inf))
+  val () = check "n < 0 rejected without observations"
+             ((ignore (P.runSIRTrace (ps (~1, 0.01, 0.1, 1.0)) [] 0.0 0w1); false)
+              handle P.InvalidParams _ => true | _ => false)
+  val () = checkReal "n = 0 without observations returns x0"
+             (3.0, P.runSIRWith (ps (0, 0.01, 0.1, 1.0)) [] 3.0 0w1)
+  val () = check "q = 0 and n = 1 are allowed"
+             (Real.isFinite (P.runSIRWith (ps (1, 0.0, 0.1, 1.0)) [1.0] 0.0 0w1))
+
+  val () = section "observation validation"
+  fun badObs obs =
+    (ignore (P.runSIRTrace params obs 0.0 0wx2024); ~1)
+    handle P.InvalidObservation i => i | _ => ~2
+  val () = checkInt "NaN observation" (1, badObs [1.0, nan, 1.0])
+  val () = checkInt "+inf observation" (0, badObs [inf, 1.0])
+  val () = checkInt "-inf observation" (2, badObs [1.0, 1.0, Real.negInf])
+  val () = checkInt "finite observations" (~1, badObs [1.0, 1.0])
+
+  (* ---- the Kalman reference uses the caller's parameters ---- *)
+  val () = section "runKalmanWith"
+  val kp = ps (5000, 1.0, 0.5, 4.0)
+  val kobs = [1.0, 2.0, 0.5]
+  (* gains 10/11, 32/43, 118/161 by hand; the final mean is exactly 19/23 *)
+  val () = checkRealTol 1E~9 "exact posterior mean" (19.0 / 23.0, P.runKalmanWith kp kobs 0.0)
+  val () = checkRealTol 0.05 "particle filter agrees"
+             (P.runKalmanWith kp kobs 0.0, P.runSIRWith kp kobs 0.0 0w7)
+  val () = checkReal "runKalman = runKalmanWith defaultParams"
+             (P.runKalman kobs 0.0, P.runKalmanWith P.defaultParams kobs 0.0)
+  val () = check "runKalmanWith rejects r = 0"
+             ((ignore (P.runKalmanWith (ps (1, 1.0, 0.0, 1.0)) kobs 0.0); false)
+              handle P.InvalidParams _ => true | _ => false)
+
+  val () = section "weighted statistics need equal lengths"
+  fun unequal f = (ignore (f ()); false) handle ListPair.UnequalLengths => true
+  val () = check "mean, extra weight" (unequal (fn () => P.weightedMean [2.0] [0.5, 0.5]))
+  val () = check "mean, extra value" (unequal (fn () => P.weightedMean [2.0, 3.0] [0.5]))
+  val () = check "variance, extra weight" (unequal (fn () => P.weightedVariance [2.0] [0.5, 0.5]))
+  val () = checkReal "zero total weight" (0.0, P.weightedMean [2.0] [0.0])
+
 in Harness.run () end end

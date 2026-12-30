@@ -15,6 +15,25 @@ struct
   type step =
     { particles : real list, weights : real list, mean : real, ess : real }
 
+  exception InvalidParams of string
+  exception InvalidObservation of int
+
+  (* q, r and initVar: the parameters shared with the Kalman filter *)
+  fun checkVariances ({ q, r, initVar, ... } : params) =
+    if not (Real.isFinite q andalso q >= 0.0)
+    then raise InvalidParams "q must be finite and >= 0"
+    else if not (Real.isFinite r andalso r > 0.0)
+    then raise InvalidParams "r must be finite and > 0"
+    else if not (Real.isFinite initVar andalso initVar >= 0.0)
+    then raise InvalidParams "initVar must be finite and >= 0"
+    else ()
+
+  fun checkObs obs =
+    let fun go (_, []) = ()
+          | go (i, z :: zs) =
+              if Real.isFinite z then go (i + 1, zs) else raise InvalidObservation i
+    in go (0, obs) end
+
   (* Box-Muller: one standard Gaussian from two U[0,1) samples *)
   fun gauss1 rng =
     let
@@ -28,14 +47,14 @@ struct
   fun weightedMean values weights =
     let
       val tot = List.foldl op+ 0.0 weights
-      val s = ListPair.foldl (fn (v, w, acc) => acc + v * w) 0.0 (values, weights)
+      val s = ListPair.foldlEq (fn (v, w, acc) => acc + v * w) 0.0 (values, weights)
     in if Real.== (tot, 0.0) then 0.0 else s / tot end
 
   fun weightedVariance values weights =
     let
       val m = weightedMean values weights
       val tot = List.foldl op+ 0.0 weights
-      val s = ListPair.foldl (fn (v, w, acc) => acc + w * (v - m) * (v - m)) 0.0 (values, weights)
+      val s = ListPair.foldlEq (fn (v, w, acc) => acc + w * (v - m) * (v - m)) 0.0 (values, weights)
     in if Real.== (tot, 0.0) then 0.0 else s / tot end
 
   (* ESS = 1 / sum(w_i^2) for normalized weights. *)
@@ -105,8 +124,13 @@ struct
         in rng := rng'; x0 + g * sd end)
     in (parts, !rng) end
 
-  fun runSIRTrace ({ n, q, r, initVar } : params) obs x0 seed =
+  fun runSIRTrace (params as { n, q, r, initVar } : params) obs x0 seed =
     let
+      (* n = 0 is harmless when there is nothing to filter *)
+      val () = if n >= 1 orelse (n = 0 andalso null obs) then ()
+               else raise InvalidParams "n must be >= 1"
+      val () = checkVariances params
+      val () = checkObs obs
       val (parts, rng0) = initParticles (n, x0, initVar) seed
       fun go ([], _, acc) = List.rev acc
         | go (z :: zs, rng, acc) =
@@ -121,22 +145,24 @@ struct
 
   fun runSIR obs x0 seed = runSIRWith defaultParams obs x0 seed
 
-  fun runKalman obs x0 =
+  fun runKalmanWith (params as { q, r, initVar, ... } : params) obs x0 =
     let
-      val { q, r, ... } = defaultParams
+      val () = checkVariances params
       val f = Matrix.fromRows [[1.0]]
       val b = Matrix.fromRows [[0.0]]
       val qm = Matrix.fromRows [[q]]
       val h = Matrix.fromRows [[1.0]]
       val rm = Matrix.fromRows [[r]]
       val model = { f = f, b = b, q = qm, h = h, r = rm }
-      val st0 = { x = Matrix.fromRows [[x0]], p = Matrix.fromRows [[1.0]] }
+      val st0 = { x = Matrix.fromRows [[x0]], p = Matrix.fromRows [[initVar]] }
       val u   = Matrix.fromRows [[0.0]]
       val stN = List.foldl
                   (fn (z, st) =>
                     Kalman.step model { u = u, z = Matrix.fromRows [[z]] } st)
                   st0 obs
     in Matrix.sub (#x stN, 0, 0) end
+
+  fun runKalman obs x0 = runKalmanWith defaultParams obs x0
 
   fun filterStep z x = runSIR [z] x 0wx42
 

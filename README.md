@@ -31,11 +31,16 @@ val weightedMean        : real list -> real list -> real
 val weightedVariance    : real list -> real list -> real
 val effectiveSampleSize : real list -> real
 
+(* bad input *)
+exception InvalidParams of string       (* n < 1, r <= 0, a negative or non-finite variance *)
+exception InvalidObservation of int     (* index of a NaN or infinite observation *)
+
 (* filters *)
 val runSIRWith  : params -> real list -> real -> Word64.word -> real
 val runSIR      : real list -> real -> Word64.word -> real
 val runSIRTrace : params -> real list -> real -> Word64.word -> step list
-val runKalman   : real list -> real -> real
+val runKalmanWith : params -> real list -> real -> real
+val runKalman   : real list -> real -> real     (* defaultParams *)
 
 (* legacy *)
 val filterStep    : real -> real -> real
@@ -59,7 +64,7 @@ val trace = Particle.runSIRTrace p obs 0.0 0wx7
 val esss  = List.map #ess trace                     (* ESS per step *)
 
 (* Kalman reference solution on the same system *)
-val k = Particle.runKalman obs 0.0                  (* ~= 1.0 *)
+val k = Particle.runKalmanWith p obs 0.0            (* ~= 1.0 *)
 ```
 
 ## Example
